@@ -34,6 +34,12 @@ type DataGridEditorAdvance = "down" | "up" | "right" | "left" | null
 interface DataGridFocusCellOptions {
   /** Also open the cell's editor, the way Enter would. */
   edit?: boolean
+  /**
+   * Moves only the cell focus when the document focus is outside the grid,
+   * such as in a search field, and leaves that focus where it is. Focus that
+   * fell to the body, as when a focused row unmounts, comes back to the grid.
+   */
+  keepFocusElsewhere?: boolean
 }
 
 /** Imperative surface of the cell-selection controller. */
@@ -1322,10 +1328,19 @@ function DataGridCellSelection<TData extends object>({
           return
         }
         getTable().setFocusedCell(rowId, columnId)
-        focusTarget.focus()
         // The cell's id is static, so assistive tech can point at it ahead
         // of the data-cell-focused commit the rAF sync waits for.
         if (cell.id) focusTarget.setAttribute("aria-activedescendant", cell.id)
+        const activeElement = viewport.ownerDocument.activeElement
+        if (
+          options?.keepFocusElsewhere &&
+          activeElement &&
+          activeElement !== viewport.ownerDocument.body &&
+          !viewport.contains(activeElement)
+        ) {
+          return
+        }
+        focusTarget.focus()
         scrollTdIntoView(cell)
         if (!options?.edit) return
         // The built-in overlay measures td[data-cell-focused], so the edit

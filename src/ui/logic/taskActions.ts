@@ -8,6 +8,7 @@ import { queryKeys } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { isClosedAwayFromToday, offerMoveToToday } from '@/logic/moveToTodayLogic'
 import { applyChangesLocally, getDisplayTitle } from '@/logic/taskDisplayLogic'
+import { emitTaskIdChange } from '@/logic/taskIdChanges'
 
 const refreshTasks = (): Promise<void> =>
   queryClient.invalidateQueries({ queryKey: queryKeys.tasks })
@@ -32,9 +33,10 @@ export const updateTask = async (task: Task, changes: TaskChanges): Promise<void
   const settings = queryClient.getQueryData<Settings>(queryKeys.settings)
   const options = { today: getToday(), setDoneDate: settings?.setDoneDate ?? true }
   const undo = await changeTaskLocally(task.id, (item) => applyChangesLocally(item, changes, options))
+  let updated: Task | undefined
 
   try {
-    const updated = await invoke('tasks:update', { id: task.id, changes })
+    updated = await invoke('tasks:update', { id: task.id, changes })
     if (updated.filePath !== task.filePath) {
       notify(`Moved to ${updated.note}`)
     } else if (isClosedAwayFromToday(task, updated, options.today)) {
@@ -43,8 +45,11 @@ export const updateTask = async (task: Task, changes: TaskChanges): Promise<void
   } catch (error) {
     undo()
     notifyError(error)
-  } finally {
-    void refreshTasks()
+  }
+  await refreshTasks()
+  // After the refresh, the task's row is in the table under its new id.
+  if (updated && updated.id !== task.id) {
+    emitTaskIdChange(task.id, updated.id)
   }
 }
 

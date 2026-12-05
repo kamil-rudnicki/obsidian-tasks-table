@@ -1,6 +1,6 @@
 'use no memo'
 
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
 import {
   BracketsIcon,
   CalendarIcon,
@@ -40,7 +40,10 @@ import {
   type DataGridCellsChangeDetails,
   type DataGridFeatures,
 } from '@/components/reui/data-grid/data-grid'
-import { DataGridCellSelection } from '@/components/reui/data-grid/data-grid-cell-selection'
+import {
+  DataGridCellSelection,
+  type DataGridCellSelectionApi,
+} from '@/components/reui/data-grid/data-grid-cell-selection'
 import type { DataGridI18nOverrides } from '@/components/reui/data-grid/data-grid-i18n'
 import { DataGridColumnHeader } from '@/components/reui/data-grid/data-grid-column-header'
 import { DataGridScrollArea } from '@/components/reui/data-grid/data-grid-scroll-area'
@@ -58,6 +61,7 @@ import { TaskStatusCell } from '@/components/TaskCells/TaskStatusCell'
 import { TaskTagsCell } from '@/components/TaskCells/TaskTagsCell'
 import { TaskTitleCell } from '@/components/TaskCells/TaskTitleCell'
 import { TaskGroupRow } from './TaskGroupRow'
+import { useFocusFollowsTask } from './useFocusFollowsTask'
 import { getColumnOrder, getColumnVisibility } from '@/logic/fieldColumnsLogic'
 import {
   getCollapsedGroups,
@@ -384,6 +388,8 @@ export const TasksTable = ({ view, tasks, fieldKeys, isLoading, emptyMessage, to
         columnSizing: resolve<ColumnSizingState>(updater, config.columnSizing),
       }),
   })
+  const cellSelection = useRef<DataGridCellSelectionApi>(null)
+  useFocusFollowsTask(table, cellSelection)
 
   return (
     <DataGrid
@@ -426,7 +432,7 @@ export const TasksTable = ({ view, tasks, fieldKeys, isLoading, emptyMessage, to
       }}
     >
       {toolbar}
-      <DataGridCellSelection />
+      <DataGridCellSelection apiRef={cellSelection} />
       {/* The scroll area fills the pane; the frame is on the table, so a short list ends with its last row. */}
       <DataGridContainer className='min-h-0 flex-1 px-3 pb-3 [&>div]:h-full'>
         <DataGridScrollArea className='h-full'>
