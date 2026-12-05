@@ -43,6 +43,10 @@ export class TasksTableView extends ItemView {
       void undoLastChange()
       return false
     })
+    // Mod+Enter goes on to the table, whose editors use it, such as Mod+Enter
+    // closing the Tags editor. Obsidian's own Mod+Enter opens a link in a note
+    // editor, which the table does not have, and it kept the key from the table.
+    this.scope.register(['Mod'], 'Enter', () => true)
   }
 
   getViewType(): string {

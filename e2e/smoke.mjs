@@ -182,6 +182,26 @@ try {
       'The tag was not removed from the cell.',
     )
     assert.equal(await page.locator('[data-slot=combobox-content]').count(), 0, 'The tag editor opened.')
+    // Mod+Enter adds the typed tag and closes the editor. Obsidian's own
+    // Mod+Enter hotkey kept the key from the editor. The new tags give the
+    // row a new id, and the keyboard stays on its Tags cell.
+    await row.getByRole('combobox', { name: 'Tags: #home' }).waitFor()
+    await openTagEditor('Tags: #home')
+    await page.getByRole('combobox', { name: 'Search or add tags' }).fill('Quick win')
+    await page.getByRole('option', { name: 'Add #Quick-win' }).waitFor()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
+    await waitFor(
+      async () => /^- \[ \] Book dentist #home #Quick-win \[due:: [\d-]+\]/u.test(await lineWith('Personal/Home.md', 'Book dentist')),
+      'Mod+Enter did not add the typed tag.',
+    )
+    assert.equal(await page.locator('[data-slot=combobox-content]').count(), 0, 'Mod+Enter did not close the tag editor.')
+    const focusedCell = () =>
+      page.evaluate(() => {
+        const cell = document.querySelector('.tasks-table-scope td[data-cell-focused]')
+        if (document.activeElement?.getAttribute('data-slot') !== 'data-grid-table' || !cell) return ''
+        return `${cell.getAttribute('data-col-id')} of ${cell.closest('tr').querySelector('td[data-col-id=description]').textContent}`
+      })
+    await waitFor(async () => (await focusedCell()).startsWith('tags of Book dentist'), 'The keyboard left the Tags cell.')
   })
 
   await step('edits a title inline', async () => {

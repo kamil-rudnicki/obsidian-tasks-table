@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { Combobox as ComboboxPrimitive } from '@base-ui/react'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { restrictToParentElement } from '@dnd-kit/modifiers'
@@ -31,9 +31,22 @@ const hasSameTags = (first: string[], second: string[]): boolean =>
 
 type TagMove = -1 | 1
 
+// Mod+Enter closes the editor, as Escape does, from its field or a tag.
+const doneKeys = 'Meta+Enter Control+Enter'
+const isDoneKey = (event: KeyboardEvent): boolean =>
+  event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing
+
 // A tag in the editor. Dragging it, or Alt with the left or right arrow key,
 // moves it in the task's tags.
-const SortableTagChip = ({ tag, onMove }: { tag: string; onMove: (tag: string, by: TagMove) => void }) => {
+const SortableTagChip = ({
+  tag,
+  onMove,
+  onDone,
+}: {
+  tag: string
+  onMove: (tag: string, by: TagMove) => void
+  onDone: () => void
+}) => {
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tag })
 
   return (
@@ -42,7 +55,7 @@ const SortableTagChip = ({ tag, onMove }: { tag: string; onMove: (tag: string, b
       style={{ transform: CSS.Translate.toString(transform), transition }}
       data-tag-color={getTagColor(tag)}
       data-dragging={isDragging || undefined}
-      aria-keyshortcuts='Alt+ArrowLeft Alt+ArrowRight'
+      aria-keyshortcuts={`Alt+ArrowLeft Alt+ArrowRight ${doneKeys}`}
       className={cn(
         tagColorClassName,
         'cursor-grab rounded-(--tag-radius) font-normal data-dragging:z-10 data-dragging:cursor-grabbing data-dragging:shadow-sm',
@@ -54,6 +67,10 @@ const SortableTagChip = ({ tag, onMove }: { tag: string; onMove: (tag: string, b
           event.preventDefault()
           event.preventBaseUIHandler()
           onMove(tag, event.key === 'ArrowLeft' ? -1 : 1)
+        } else if (isDoneKey(event)) {
+          event.preventDefault()
+          event.preventBaseUIHandler()
+          onDone()
         }
       }}
     >
@@ -70,6 +87,13 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(task.tags)
   const [input, setInput] = useState('')
+  // The option Enter would add, for Mod+Enter.
+  const highlightedTag = useRef<string | undefined>(undefined)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  // New tags give the task a new id, so its row and this cell render again
+  // and the old trigger goes. Focus goes to the grid instead, as after a title
+  // edit, so the keyboard keeps its place in the table.
+  const gridToFocus = useRef<HTMLElement | null>(null)
   const { data: options = [] } = useQuery({ ...tagOptionsQueryOptions(toTagQuery(input)), enabled: open })
   const { items, newTag } = getTagEditorItems(options, draft, input)
   const tags = open ? draft : task.tags
@@ -90,14 +114,39 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
     }
   }
 
+  const closeEditor = (nextTags: string[]): void => {
+    const changed = !hasSameTags(nextTags, task.tags)
+    const grid = triggerRef.current?.closest<HTMLElement>('[data-slot=data-grid-table]')
+    gridToFocus.current = changed && grid && grid.tabIndex >= 0 ? grid : null
+    if (changed) {
+      void updateTask(task, { tags: nextTags })
+    }
+    setOpen(false)
+  }
+
   const handleOpenChange = (nextOpen: boolean): void => {
     if (nextOpen) {
       setDraft(task.tags)
       setInput('')
-    } else if (!hasSameTags(draft, task.tags)) {
-      void updateTask(task, { tags: draft })
+      setOpen(true)
+    } else {
+      closeEditor(draft)
     }
-    setOpen(nextOpen)
+  }
+
+  // Typed text first becomes the tag Enter would add, so it is not lost. A tag
+  // the task has already stays: Mod+Enter never removes one, as Enter can.
+  const closeWithTypedTag = (): void => {
+    const tag = input.trim() === '' ? undefined : highlightedTag.current
+    closeEditor(tag === undefined || draft.includes(tag) ? draft : [...draft, tag])
+  }
+
+  const handleDoneKey = (event: KeyboardEvent & { preventBaseUIHandler: () => void }): void => {
+    if (isDoneKey(event)) {
+      event.preventDefault()
+      event.preventBaseUIHandler()
+      closeWithTypedTag()
+    }
   }
 
   return (
@@ -115,9 +164,13 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
       onInputValueChange={setInput}
       open={open}
       onOpenChange={handleOpenChange}
+      onItemHighlighted={(tag: string | undefined) => {
+        highlightedTag.current = tag
+      }}
       autoHighlight
     >
       <ComboboxPrimitive.Trigger
+        ref={triggerRef}
         className={cn(cellTriggerClassName, 'gap-1 overflow-hidden')}
         aria-label={tags.length > 0 ? `Tags: ${tags.map((tag) => `#${tag}`).join(', ')}` : 'Add tags'}
       >
@@ -130,7 +183,7 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
           />
         ))}
       </ComboboxPrimitive.Trigger>
-      <ComboboxContent align='start' className='w-72'>
+      <ComboboxContent align='start' className='w-72' finalFocus={() => gridToFocus.current ?? true}>
         <ComboboxChips className='rounded-none border-0 border-b px-2 py-1.5 focus-within:ring-0 dark:bg-transparent'>
           <DndContext
             sensors={sensors}
@@ -141,7 +194,9 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
             <SortableContext items={draft} strategy={rectSortingStrategy}>
               <ComboboxValue>
                 {(selected: string[]) =>
-                  selected.map((tag) => <SortableTagChip key={tag} tag={tag} onMove={moveTag} />)
+                  selected.map((tag) => (
+                    <SortableTagChip key={tag} tag={tag} onMove={moveTag} onDone={() => closeEditor(draft)} />
+                  ))
                 }
               </ComboboxValue>
             </SortableContext>
@@ -149,6 +204,8 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
           <ComboboxChipsInput
             aria-label='Search or add tags'
             placeholder={draft.length > 0 ? undefined : 'Search or add a tag'}
+            aria-keyshortcuts={doneKeys}
+            onKeyDown={handleDoneKey}
             className='h-6 bg-transparent text-sm'
           />
         </ComboboxChips>
