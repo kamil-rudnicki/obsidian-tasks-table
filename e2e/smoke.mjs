@@ -855,6 +855,36 @@ try {
     await root.getByText('1 result', { exact: true }).waitFor()
     assert.equal(await root.locator('tbody tr', { hasText: 'Draft budget' }).count(), 1)
     await root.getByRole('button', { name: 'Remove filter' }).click()
+
+    // A field column keeps its own width: one made narrower gives no space to
+    // the other field columns. The colon in "field:type" once kept the width
+    // out of CSS, and every field column showed the same width.
+    const fieldHeader = (key) => root.locator(`thead th[data-col-id="field:${key}"]`)
+    const fieldWidth = async (key) => Math.round((await fieldHeader(key).boundingBox()).width)
+    await fieldHeader('person').scrollIntoViewIfNeeded()
+    const [typeWidth, personWidth] = [await fieldWidth('type'), await fieldWidth('person')]
+    const typeHandle = await fieldHeader('type').locator('[data-slot=data-grid-table-resize-handle]').boundingBox()
+    await page.mouse.move(typeHandle.x + typeHandle.width / 2, typeHandle.y + typeHandle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(typeHandle.x + typeHandle.width / 2 - 60, typeHandle.y + typeHandle.height / 2, { steps: 10 })
+    await page.mouse.up()
+    await waitFor(async () => (await fieldWidth('type')) === typeWidth - 60, 'The field column did not get narrower.')
+    assert.equal(await fieldWidth('person'), personWidth, 'Another field column took the width.')
+    // The narrowest column still holds its header's icons.
+    const personHandle = await fieldHeader('person').locator('[data-slot=data-grid-table-resize-handle]').boundingBox()
+    await page.mouse.move(personHandle.x + personHandle.width / 2, personHandle.y + personHandle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(personHandle.x + personHandle.width / 2 - 300, personHandle.y + personHandle.height / 2, { steps: 10 })
+    await page.mouse.up()
+    await waitFor(async () => (await fieldWidth('person')) < personWidth, 'The field column did not get narrower.')
+    const icons = await fieldHeader('person').evaluate((cell) => {
+      const { left, right } = cell.getBoundingClientRect()
+      return [...cell.querySelectorAll('button svg')].map((icon) => {
+        const box = icon.getBoundingClientRect()
+        return box.left >= left && box.right <= right
+      })
+    })
+    assert.deepEqual(icons, [true, true], 'A header icon is outside its narrow column.')
     await toggleProperties()
   })
 

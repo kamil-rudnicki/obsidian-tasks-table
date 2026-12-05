@@ -31,6 +31,10 @@ import type {
   DataGridLayoutProps,
   DataGridTableInstance,
 } from "@/components/reui/data-grid/data-grid"
+import {
+  getDataGridColumnSizeVarName,
+  getDataGridHeaderSizeVarName,
+} from "@/components/reui/data-grid/data-grid-size-vars"
 import { flexRender, Subscribe } from "@tanstack/react-table"
 import type { Cell, Column, Header, Row } from "@tanstack/react-table"
 import { cn } from "@/lib/utils"
@@ -357,13 +361,13 @@ function startDataGridColumnResizeOnEnd<TData extends object>(
         if (typeof nextSize !== "number") return
         totalSize += nextSize - headerSize
         liveTableElement.style.setProperty(
-          `--col-${columnId}-size`,
+          getDataGridColumnSizeVarName(columnId),
           columnId === fillColumnId
             ? `calc(${nextSize} + var(--data-grid-fill, 0))`
             : String(nextSize)
         )
         liveTableElement.style.setProperty(
-          `--header-${columnId}-size`,
+          getDataGridHeaderSizeVarName(columnId),
           String(nextSize)
         )
       })
@@ -376,13 +380,13 @@ function startDataGridColumnResizeOnEnd<TData extends object>(
       if (autoSizePreview && preview) {
         totalSize += preview.size - preview.current
         liveTableElement.style.setProperty(
-          `--col-${preview.columnId}-size`,
+          getDataGridColumnSizeVarName(preview.columnId),
           preview.columnId === fillColumnId
             ? `calc(${preview.size} + var(--data-grid-fill, 0))`
             : String(preview.size)
         )
         liveTableElement.style.setProperty(
-          `--header-${preview.columnId}-size`,
+          getDataGridHeaderSizeVarName(preview.columnId),
           String(preview.size)
         )
       }
@@ -396,7 +400,7 @@ function startDataGridColumnResizeOnEnd<TData extends object>(
               : startSize)
         }
         liveTableElement.style.setProperty(
-          `--header-${spanningHeader.id}-size`,
+          getDataGridHeaderSizeVarName(spanningHeader.id),
           String(size)
         )
       }
@@ -801,10 +805,10 @@ function getDataGridHeadCellSizeVar<TData extends object>(
   coveredHeaders: Header<DataGridFeatures, TData, unknown>[] = []
 ) {
   if (!coveredHeaders.length)
-    return `calc(var(--header-${header.id}-size) * 1px)`
+    return `calc(var(${getDataGridHeaderSizeVarName(header.id)}) * 1px)`
 
   const sizes = [header, ...coveredHeaders].map(
-    (spanned) => `var(--header-${spanned.id}-size)`
+    (spanned) => `var(${getDataGridHeaderSizeVarName(spanned.id)})`
   )
   return `calc((${sizes.join(" + ")}) * 1px)`
 }
@@ -1034,8 +1038,8 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
     const colSizes: Record<string, number | string> = {}
     for (let i = 0; i < headers.length; i++) {
       const header = headers[i]
-      colSizes[`--header-${header.id}-size`] = header.getSize()
-      colSizes[`--col-${header.column.id}-size`] =
+      colSizes[getDataGridHeaderSizeVarName(header.id)] = header.getSize()
+      colSizes[getDataGridColumnSizeVarName(header.column.id)] =
         header.column.id === fillColumnId
           ? `calc(${header.column.getSize()} + var(--data-grid-fill, 0))`
           : header.column.getSize()
@@ -1113,7 +1117,7 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
             key={column.id}
             style={
               props.tableLayout?.columnsResizable
-                ? { width: `calc(var(--col-${column.id}-size) * 1px)` }
+                ? { width: `calc(var(${getDataGridColumnSizeVarName(column.id)}) * 1px)` }
                 : props.tableLayout?.width === "fixed"
                   ? { width: column.getSize() }
                   : undefined
@@ -1126,7 +1130,7 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
             key={column.id}
             style={
               props.tableLayout?.columnsResizable
-                ? { width: `calc(var(--col-${column.id}-size) * 1px)` }
+                ? { width: `calc(var(${getDataGridColumnSizeVarName(column.id)}) * 1px)` }
                 : props.tableLayout?.width === "fixed"
                   ? { width: column.getSize() }
                   : undefined
@@ -2005,7 +2009,7 @@ function DataGridTableBodyRowSkeletonCell<TData extends object>({
           column.getCanPin() &&
           getPinningStyles(column)),
         ...(props.tableLayout?.columnsResizable && {
-          width: `calc(var(--col-${column.id}-size) * 1px)`,
+          width: `calc(var(${getDataGridColumnSizeVarName(column.id)}) * 1px)`,
         }),
       }}
       data-pinned={isPinned || undefined}
@@ -2263,7 +2267,7 @@ function DataGridTableBodyRowCell<TData extends object>({
         // the ::before selection chrome on pinned cells.
         ...(cellSelectionOn ? { contain: undefined } : null),
         ...(props.tableLayout?.columnsResizable && {
-          width: `calc(var(--col-${column.id}-size) * 1px)`,
+          width: `calc(var(${getDataGridColumnSizeVarName(column.id)}) * 1px)`,
         }),
         ...(dndStyle ? dndStyle : null),
       }}

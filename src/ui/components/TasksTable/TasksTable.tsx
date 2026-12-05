@@ -97,6 +97,17 @@ const fixedColumn = {
   enableResizing: false,
 } as const
 
+// The narrowest a column gets still shows its header's icons beside a title
+// cut to nothing: the cell and button padding, the property icon and, when the
+// column sorts, the sort icon. A narrower header drew its icons over the next
+// columns.
+const headerMinSize = { sortable: 65, unsortable: 46 } as const
+
+const withHeaderMinSize = (column: ColumnDef<DataGridFeatures, Task>): ColumnDef<DataGridFeatures, Task> =>
+  column.enableResizing === false || column.minSize !== undefined
+    ? column
+    : { ...column, minSize: column.enableSorting === false ? headerMinSize.unsortable : headerMinSize.sortable }
+
 // Default widths leave room for the title, its icon and the sort icon, also in
 // wider note fonts.
 const dateColumnSizes = {
@@ -313,7 +324,7 @@ export const TasksTable = ({ view, tasks, fieldKeys, isLoading, emptyMessage, to
       ...(groupFieldsKey === ''
         ? []
         : groupFieldsKey.split('\n').map((field, level) => createGroupColumn(field as TaskGroupField, level))),
-    ],
+    ].map(withHeaderMinSize),
     [fieldKeys, groupFieldsKey],
   )
   // TanStack lists groups in the order their first rows come, so the rows

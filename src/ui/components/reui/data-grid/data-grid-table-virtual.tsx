@@ -36,6 +36,7 @@ import {
   hasDataGridTableRightPinnedColumns,
   renderDataGridTableHeadCellContent,
 } from "@/components/reui/data-grid/data-grid-table"
+import { getDataGridColumnSizeVarName } from "@/components/reui/data-grid/data-grid-size-vars"
 import type { Column, Row } from "@tanstack/react-table"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import type {
@@ -360,7 +361,7 @@ function DataGridTableVirtualPinnedPlaceholderCell<TData extends object>({
           column.getCanPin() &&
           getPinningStyles(column)),
         ...(props.tableLayout?.columnsResizable && {
-          width: `calc(var(--col-${column.id}-size) * 1px)`,
+          width: `calc(var(${getDataGridColumnSizeVarName(column.id)}) * 1px)`,
         }),
       }}
       data-pinned={isPinned || undefined}
