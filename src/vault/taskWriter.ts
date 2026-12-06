@@ -1,11 +1,13 @@
 import type { App, TFile } from 'obsidian'
 import { getToday, parseIsoDate, toLocalDateTime } from '@shared/dateLogic'
+import type { UndoneChange } from '@shared/apiContract'
 import type { Settings } from '@shared/settingsTypes'
 import type { AddTaskCommentInput, CreateTaskInput, EditTaskCommentInput, Task, TaskChanges, UpdateTaskInput } from '@shared/taskTypes'
 import { UserError } from '@shared/userError'
-import { getTaskBlock, insertLinesAt, locateLine, locateLines, removeLines, replaceLine, type TaskBlock } from './noteEdits'
+import { getTaskBlock, insertLinesAt, locateLine, locateLines, removeLines, replaceLines, type TaskBlock } from './noteEdits'
 import { createNoteFiles, normalizeNotePath, type TargetNote } from './noteFiles'
 import { splitLines, type IndexedTask } from './noteTasks'
+import { getNextOccurrence, type NextOccurrence, type TasksPluginToggle } from './recurringTasks'
 import { toPublicTask, type TaskIndex } from './taskIndex'
 import { addTaskComment, applyTaskChanges, createTaskLine, editTaskComment, type TaskChangeOptions } from './taskLine'
 import type { TaskQueryContext } from './taskQuery'
@@ -18,27 +20,38 @@ type TaskWriterOptions = {
   getSettings: () => Settings
   // Tells which notes are daily notes, for the tasks the writer returns.
   getQueryContext: () => Promise<TaskQueryContext>
+  // Null when the Obsidian Tasks plugin is not on.
+  getTasksPluginToggle: () => TasksPluginToggle | null
 }
 
 const taskChangedMessage = 'This task changed in the note. The list now shows the latest version.'
 
 // The table's own edits of task lines, newest last, so Mod+Z can put a line
 // back exactly as it was, with its dates, and a moved task back into the note
-// and the place it came from. Edits that remove or add tasks cannot be undone
-// this way and clear the list.
-type LineEdit = { notePath: string; line: number; before: string; after: string }
+// and the place it came from. A line can become more lines: a recurring task
+// that is checked off gets its next occurrence. Other edits that remove or add
+// tasks cannot be undone this way and clear the list.
+type LineEdit = { notePath: string; line: number; before: string; after: string[] }
 type MoveEdit = {
   // The task with its subtasks and notes as they were in their note, nesting included.
   source: { notePath: string; line: number; lines: string[] }
   // The same lines as they were added to the other note.
   target: { notePath: string; line: number; lines: string[] }
 }
-type UndoEdit = ({ kind: 'line' } & LineEdit) | ({ kind: 'move' } & MoveEdit)
+// `taskId` is the id the edit gave the task, so the table can follow the task back.
+type UndoEdit = (({ kind: 'line' } & LineEdit) | ({ kind: 'move' } & MoveEdit)) & { taskId: string | null }
 const maxUndoEdits = 50
 const cannotUndoMessage = 'The task changed in its note since, so the last change cannot be undone.'
 
 // Writes task edits back to the Markdown notes, then re-indexes the notes.
-export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryContext }: TaskWriterOptions) => {
+export const createTaskWriter = ({
+  app,
+  index,
+  indexer,
+  getSettings,
+  getQueryContext,
+  getTasksPluginToggle,
+}: TaskWriterOptions) => {
   const { vault } = app
   const notes = createNoteFiles(app)
   const undoEdits: UndoEdit[] = []
@@ -48,9 +61,10 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
     undoEdits.splice(0, undoEdits.length - maxUndoEdits)
   }
 
-  const rememberEdit = (edit: LineEdit): void => {
-    if (edit.before !== edit.after) {
-      pushUndoEdit({ kind: 'line', ...edit })
+  // `taskLine` is the task's own line among the lines the edit wrote.
+  const rememberEdit = (edit: LineEdit, taskLine = edit.line): void => {
+    if (edit.after.length !== 1 || edit.after[0] !== edit.before) {
+      pushUndoEdit({ kind: 'line', ...edit, taskId: index.getTaskAtLine(edit.notePath, taskLine)?.id ?? null })
     }
   }
 
@@ -78,19 +92,16 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
     return { task, file }
   }
 
-  // Runs `edit` on the task's current line and returns the line it ended on,
-  // with its text before and after the edit.
-  const editTaskLine = async (
-    id: string,
-    edit: (line: string) => string | null,
-  ): Promise<LineEdit> => {
+  // Puts the lines `edit` gives in the place of the task's current line, and
+  // returns where that line was, with its text and the lines that replaced it.
+  const editTaskLine = async (id: string, edit: (line: string) => string[]): Promise<LineEdit> => {
     const { task, file } = findTask(id)
 
     // `process` reads and writes the note atomically, also while it is open in an editor.
-    const located: { line: number | null; before: string; after: string | null } = {
+    const located: { line: number | null; before: string; after: string[] } = {
       line: null,
       before: '',
-      after: null,
+      after: [],
     }
     const content = await vault.process(file, (data) => {
       const line = locateLine(data, task.line, task.raw)
@@ -100,7 +111,7 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
       }
       located.before = splitLines(data)[line]
       located.after = edit(located.before)
-      return replaceLine(data, line, located.after)
+      return replaceLines(data, line, line + 1, located.after)
     })
 
     await indexer.indexContent(file, content)
@@ -109,7 +120,7 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
       throw new UserError(taskChangedMessage)
     }
 
-    return { notePath: task.filePath, line: located.line, before: located.before, after: located.after ?? '' }
+    return { notePath: task.filePath, line: located.line, before: located.before, after: located.after }
   }
 
   // Reads the task's note and finds the task with its subtasks and notes.
@@ -177,6 +188,8 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
       throw new UserError(taskChangedMessage)
     }
 
+    await indexer.indexContent(source, sourceAfter)
+    await indexer.indexContent(inserted.file, inserted.content)
     pushUndoEdit({
       kind: 'move',
       source: {
@@ -185,9 +198,8 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
         lines: splitLines(sourceContent).slice(block.start, block.end),
       },
       target: { notePath: target.notePath, line: inserted.line, lines: movedLines },
+      taskId: index.getTaskAtLine(target.notePath, inserted.line)?.id ?? null,
     })
-    await indexer.indexContent(source, sourceAfter)
-    await indexer.indexContent(inserted.file, inserted.content)
     return getTaskAt(target.notePath, inserted.line)
   }
 
@@ -198,6 +210,19 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
     }
     const target = await notes.getDailyNote(parseIsoDate(changes.startDate))
     return target.notePath === task.filePath ? null : target
+  }
+
+  // A recurring task that is checked off gets its next occurrence from the
+  // Tasks plugin, as it does when you check it off there. Null without the
+  // Tasks plugin, or when it adds no occurrence.
+  const findNextOccurrence = (line: string, notePath: string): NextOccurrence | null => {
+    const toggle = getTasksPluginToggle()
+    try {
+      return toggle ? getNextOccurrence(line, notePath, toggle) : null
+    } catch (error) {
+      console.error('Tasks table: the Tasks plugin could not add the next occurrence', error)
+      return null
+    }
   }
 
   const updateTask = ({ id, changes }: UpdateTaskInput): Promise<Task> =>
@@ -211,9 +236,18 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
         return moveTask(task, target, edit)
       }
 
-      const lineEdit = await editTaskLine(id, edit)
-      rememberEdit(lineEdit)
-      return getTaskAt(lineEdit.notePath, lineEdit.line)
+      // The task's own line gets the table's edit, as every task the table
+      // checks off does, so only the next occurrence comes from the Tasks plugin.
+      const { status, ...otherChanges } = changes
+      let occurrenceLinesBefore = 0
+      const lineEdit = await editTaskLine(id, (text) => {
+        const next =
+          status === 'done' ? findNextOccurrence(applyTaskChanges(text, otherChanges, options), task.filePath) : null
+        occurrenceLinesBefore = next?.before.length ?? 0
+        return [...(next?.before ?? []), edit(text), ...(next?.after ?? [])]
+      })
+      rememberEdit(lineEdit, lineEdit.line + occurrenceLinesBefore)
+      return getTaskAt(lineEdit.notePath, lineEdit.line + occurrenceLinesBefore)
     })
 
   // Moves the task, with its subtasks and notes, to today's daily note as it is.
@@ -233,21 +267,21 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
   const addComment = ({ id, text }: AddTaskCommentInput): Promise<Task> =>
     indexer.runExclusive(async () => {
       const time = toLocalDateTime(new Date())
-      const lineEdit = await editTaskLine(id, (taskLine) => addTaskComment(taskLine, { time, text }))
+      const lineEdit = await editTaskLine(id, (taskLine) => [addTaskComment(taskLine, { time, text })])
       rememberEdit(lineEdit)
       return getTaskAt(lineEdit.notePath, lineEdit.line)
     })
 
   const editComment = ({ id, ...changes }: EditTaskCommentInput): Promise<Task> =>
     indexer.runExclusive(async () => {
-      const lineEdit = await editTaskLine(id, (taskLine) => editTaskComment(taskLine, changes))
+      const lineEdit = await editTaskLine(id, (taskLine) => [editTaskComment(taskLine, changes)])
       rememberEdit(lineEdit)
       return getTaskAt(lineEdit.notePath, lineEdit.line)
     })
 
   const deleteTask = (id: string): Promise<void> =>
     indexer.runExclusive(async () => {
-      await editTaskLine(id, () => null)
+      await editTaskLine(id, () => [])
       forgetEdits()
     })
 
@@ -288,15 +322,17 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
       return getTaskAt(target.notePath, inserted.line)
     })
 
-  // Puts the line of an edit back as it was. A line that changed in its note
-  // since is left as it is.
+  // Puts the line of an edit back as it was, in the place of the lines that
+  // replaced it. Lines that changed in their note since are left as they are.
   const undoLineEdit = async (edit: LineEdit): Promise<Task> => {
     const file = notes.getNote(edit.notePath)
     const located: { line: number | null } = { line: null }
     const content = file
       ? await vault.process(file, (data) => {
-          located.line = locateLine(data, edit.line, edit.after)
-          return located.line === null ? data : replaceLine(data, located.line, edit.before)
+          located.line = locateLines(data, edit.line, edit.after)
+          return located.line === null
+            ? data
+            : replaceLines(data, located.line, located.line + edit.after.length, [edit.before])
         })
       : null
 
@@ -354,13 +390,14 @@ export const createTaskWriter = ({ app, index, indexer, getSettings, getQueryCon
 
   // Undoes the newest edit: puts a line back as it was, or a moved task back
   // into its note. Returns null when there is nothing to undo.
-  const undoLastEdit = (): Promise<Task | null> =>
+  const undoLastEdit = (): Promise<UndoneChange | null> =>
     indexer.runExclusive(async () => {
       const edit = undoEdits.pop()
       if (!edit) {
         return null
       }
-      return edit.kind === 'move' ? undoMoveEdit(edit) : undoLineEdit(edit)
+      const task = edit.kind === 'move' ? await undoMoveEdit(edit) : await undoLineEdit(edit)
+      return { task, previousId: edit.taskId }
     })
 
   return { updateTask, moveTaskToToday, addComment, editComment, deleteTask, cutTask, createTask, undoLastEdit }

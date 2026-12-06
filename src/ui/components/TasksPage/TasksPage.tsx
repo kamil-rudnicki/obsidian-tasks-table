@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSelector } from '@tanstack/react-store'
 import type { Settings } from '@shared/settingsTypes'
@@ -98,6 +98,7 @@ const TasksWorkspace = ({ views, view, settings }: WorkspaceProps) => {
 }
 
 export const TasksPage = () => {
+  const pageRef = useRef<HTMLDivElement>(null)
   const settingsQuery = useQuery(settingsQueryOptions)
   const viewsQuery = useQuery(viewsQueryOptions)
   const activeViewId = useSelector(tasksViewStore, (state) => state.activeViewId)
@@ -118,13 +119,13 @@ export const TasksPage = () => {
   const view = resolveActiveView(views, activeViewId)
 
   return (
-    <div className='@container/tasks flex h-full min-h-0 flex-col bg-background text-sm text-foreground'>
+    <div ref={pageRef} className='@container/tasks flex h-full min-h-0 flex-col bg-background text-sm text-foreground'>
       {view ? (
         <TasksWorkspace key={view.id} views={views} view={view} settings={settingsQuery.data} />
       ) : null}
       <ViewNameDialog />
       <DeleteTaskDialog />
-      <MoveToTodayDialog />
+      <MoveToTodayDialog page={pageRef} />
     </div>
   )
 }

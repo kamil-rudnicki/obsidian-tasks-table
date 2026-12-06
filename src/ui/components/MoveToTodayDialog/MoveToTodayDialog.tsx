@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, type RefObject } from 'react'
 import { useSelector } from '@tanstack/react-store'
 import {
   AlertDialog,
@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { findFocusableGrid } from '@/lib/focusableGrid'
 import {
   answerMoveToToday,
   closeMoveToToday,
@@ -20,14 +21,20 @@ import {
 import { getDialogTitle } from '@/logic/taskDisplayLogic'
 
 // Asks to move a task you just completed or cancelled to today's daily note.
-export const MoveToTodayDialog = () => {
+// It opens after the edit, without a trigger to give the focus back to, so the
+// focus goes back to the table in `page`, where the grid follows the task.
+export const MoveToTodayDialog = ({ page }: { page: RefObject<HTMLElement | null> }) => {
   const { task, open, remember } = useSelector(moveToTodayStore, (state) => state)
   const moveButton = useRef<HTMLButtonElement>(null)
 
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && closeMoveToToday()}>
       {/* Enter moves the task: you asked for the move by closing it. */}
-      <AlertDialogContent size='sm' initialFocus={moveButton}>
+      <AlertDialogContent
+        size='sm'
+        initialFocus={moveButton}
+        finalFocus={() => findFocusableGrid(page.current) ?? true}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>Move to today’s daily note?</AlertDialogTitle>
           <AlertDialogDescription>

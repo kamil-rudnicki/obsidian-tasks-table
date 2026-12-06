@@ -1,5 +1,5 @@
 import { getToday, toLocalDateTime } from '@shared/dateLogic'
-import type { ChatApp, OpenTarget } from '@shared/apiContract'
+import type { ChatApp, OpenTarget, UndoneChange } from '@shared/apiContract'
 import type { Settings } from '@shared/settingsTypes'
 import type { CreateTaskInput, EditTaskCommentInput, Task, TaskChanges, TaskLink } from '@shared/taskTypes'
 import { invoke } from '@/lib/api'
@@ -39,17 +39,22 @@ export const updateTask = async (task: Task, changes: TaskChanges): Promise<void
     updated = await invoke('tasks:update', { id: task.id, changes })
     if (updated.filePath !== task.filePath) {
       notify(`Moved to ${updated.note}`)
-    } else if (isClosedAwayFromToday(task, updated, options.today)) {
-      void offerMoveToToday(updated)
     }
   } catch (error) {
     undo()
     notifyError(error)
   }
   await refreshTasks()
-  // After the refresh, the task's row is in the table under its new id.
-  if (updated && updated.id !== task.id) {
+  if (!updated) {
+    return
+  }
+  // After the refresh, the task's row is in the table under its new id. The
+  // offer to move the task comes after, so the table follows each new id in turn.
+  if (updated.id !== task.id) {
     emitTaskIdChange(task.id, updated.id)
+  }
+  if (updated.filePath === task.filePath && isClosedAwayFromToday(task, updated, options.today)) {
+    void offerMoveToToday(updated)
   }
 }
 
@@ -129,13 +134,17 @@ export const cutTask = async (task: Task): Promise<void> => {
 
 // Mod+Z: puts back the task line the table changed last, such as a status.
 export const undoLastChange = async (): Promise<void> => {
+  let undone: UndoneChange | null = null
   try {
-    const task = await invoke('tasks:undo', null)
-    notify(task ? `Undid the last change to “${getDisplayTitle(task.description)}”` : 'Nothing to undo')
+    undone = await invoke('tasks:undo', null)
+    notify(undone ? `Undid the last change to “${getDisplayTitle(undone.task.description)}”` : 'Nothing to undo')
   } catch (error) {
     notifyError(error)
-  } finally {
-    void refreshTasks()
+  }
+  await refreshTasks()
+  // After the refresh, the task's row is in the table under the id it had before the change.
+  if (undone?.previousId && undone.previousId !== undone.task.id) {
+    emitTaskIdChange(undone.previousId, undone.task.id)
   }
 }
 

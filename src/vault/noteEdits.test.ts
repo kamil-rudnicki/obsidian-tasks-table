@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { getTaskBlock, insertLinesAt, insertTaskLines, locateLine, locateLines, removeLines, replaceLine } from './noteEdits'
+import { getTaskBlock, insertLinesAt, insertTaskLines, locateLine, locateLines, removeLines, replaceLines } from './noteEdits'
 
 describe('insertTaskLines', () => {
   test('appends after the last content line and keeps the trailing newline', () => {
@@ -44,10 +44,12 @@ describe('insertTaskLines', () => {
   })
 })
 
-describe('replaceLine', () => {
-  test('replaces and removes lines without touching line endings', () => {
-    expect(replaceLine('a\r\nb\r\nc\r\n', 1, 'B')).toBe('a\r\nB\r\nc\r\n')
-    expect(replaceLine('a\nb\nc', 1, null)).toBe('a\nc')
+describe('replaceLines', () => {
+  test('replaces, adds and removes lines without touching line endings', () => {
+    expect(replaceLines('a\r\nb\r\nc\r\n', 1, 2, ['B'])).toBe('a\r\nB\r\nc\r\n')
+    expect(replaceLines('a\r\nb\r\nc\r\n', 1, 2, ['B1', 'B2'])).toBe('a\r\nB1\r\nB2\r\nc\r\n')
+    expect(replaceLines('a\nB1\nB2\nc', 1, 3, ['b'])).toBe('a\nb\nc')
+    expect(replaceLines('a\nb\nc', 1, 2, [])).toBe('a\nc')
   })
 })
 

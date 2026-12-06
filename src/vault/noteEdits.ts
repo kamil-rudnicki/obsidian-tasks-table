@@ -119,15 +119,10 @@ export const removeLines = (content: string, start: number, end: number): string
   return joinContent(split)
 }
 
-export const replaceLine = (content: string, lineIndex: number, line: string | null): string => {
+// Puts `newLines`, which may be none, in the place of the lines from `start` to `end`.
+export const replaceLines = (content: string, start: number, end: number, newLines: string[]): string => {
   const split = splitContent(content)
-
-  if (line === null) {
-    split.lines.splice(lineIndex, 1)
-  } else {
-    split.lines[lineIndex] = line
-  }
-
+  split.lines.splice(start, end - start, ...newLines)
   return joinContent(split)
 }
 

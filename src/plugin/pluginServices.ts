@@ -15,11 +15,11 @@ import { readConfigJson } from '../vault/vaultConfig'
 import { VaultIndexer } from '../vault/vaultIndexer'
 import { runHandler } from './apiHandlers'
 import { createChatLink, createTaskPrompt } from './chatLinks'
+import { getTasksPluginToggle, tasksPluginId } from './tasksPlugin'
 
 export type AppEventListener = (event: AppEvent) => void
 
 const databaseFileName = 'tasks-table.sqlite'
-const tasksPluginId = 'obsidian-tasks-plugin'
 
 type Started = {
   database: AppDatabase
@@ -75,6 +75,7 @@ export class PluginServices {
         indexer: this.indexer,
         getSettings: settings.getSettings,
         getQueryContext: () => this.dailyNoteDates.getQueryContext(),
+        getTasksPluginToggle: () => getTasksPluginToggle(this.plugin.app),
       })
 
       views.seedDefaultViews()

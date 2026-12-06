@@ -6,6 +6,7 @@ import { notify, notifyError } from '@/lib/notify'
 import { queryKeys } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { isOpenTask } from '@/logic/taskDisplayLogic'
+import { emitTaskIdChange } from '@/logic/taskIdChanges'
 
 // True when a change completed or cancelled an open task that is not in
 // today's daily note.
@@ -26,15 +27,19 @@ export const moveToTodayStore = createStore<{ task: Task | null; open: boolean; 
 const refreshTasks = (): Promise<void> => queryClient.invalidateQueries({ queryKey: queryKeys.tasks })
 
 const moveTaskToToday = async (task: Task): Promise<void> => {
+  let moved: Task | undefined
   try {
-    const moved = await invoke('tasks:moveToToday', { id: task.id })
+    moved = await invoke('tasks:moveToToday', { id: task.id })
     if (moved.filePath !== task.filePath) {
       notify(`Moved to ${moved.note}`)
     }
   } catch (error) {
     notifyError(error)
-  } finally {
-    void refreshTasks()
+  }
+  await refreshTasks()
+  // After the refresh, the task's row is in the table under its new id.
+  if (moved && moved.id !== task.id) {
+    emitTaskIdChange(task.id, moved.id)
   }
 }
 

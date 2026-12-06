@@ -15,6 +15,10 @@ import type { CreateViewInput, UpdateViewInput, View } from '@shared/viewTypes'
 export const openTargets = ['tab', 'split'] as const
 export type OpenTarget = (typeof openTargets)[number]
 
+// A change that Mod+Z put back: the task as it is now, and the id it had before
+// the undo. New text or a new note gives a task a new id.
+export type UndoneChange = { task: Task; previousId: string | null }
+
 // The desktop apps that "Run ChatGPT Desktop" and "Run Claude Desktop" open.
 export const chatApps = ['chatgpt', 'claude'] as const
 export type ChatApp = (typeof chatApps)[number]
@@ -34,7 +38,7 @@ export type ApiContract = {
   // Copies the task, with its subtasks, to the clipboard and removes it from its note.
   'tasks:cut': { input: { id: string }; output: null }
   // Puts back the task line the table changed last. Null when there is nothing to undo.
-  'tasks:undo': { input: null; output: Task | null }
+  'tasks:undo': { input: null; output: UndoneChange | null }
   'tasks:options': { input: TaskOptionsInput; output: string[] }
   'tasks:fields': { input: null; output: Array<{ key: string; count: number }> }
   'tasks:open': { input: { id: string; target: OpenTarget }; output: null }

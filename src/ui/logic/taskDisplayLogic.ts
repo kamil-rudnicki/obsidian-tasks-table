@@ -6,8 +6,10 @@ const wikiLinkPattern = /\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu
 const markdownLinkPattern = /\[([^\]]*)\]\([^)]*\)/gu
 // `[key:: value]` and `(key:: value)`; a value may hold wiki links.
 const inlineFieldPattern = /[[(][^[\]():]+?::[ \t]*(?:\[\[[^\]]*\]\]|[^[\]()])*?[\])]/gu
-// Tasks plugin markers left without a value, such as a lone `🛫`.
-const strayMarkerPattern = /(^|\s)(?:📅|📆|🗓|⏳|⌛|🛫|➕|✅|❌|🔁|🏁|🆔|⛔)\uFE0F?(?=\s|$)/gu
+// Tasks plugin markers left without a value, such as a lone `🛫`. A marker with
+// a value that is not a date, such as `🔁 every week`, stays with its value.
+const strayMarkerPattern =
+  /(^|\s)(?:(?:📅|📆|🗓|⏳|⌛|🛫|➕|✅|❌)\uFE0F?|(?:🔁|🏁|🆔|⛔)\uFE0F?(?![ \t]*[a-zA-Z0-9]))(?=\s|$)/gu
 
 // Reads like the rendered note: links show their text, tags and inline fields are hidden.
 export const getDisplayTitle = (description: string): string => {

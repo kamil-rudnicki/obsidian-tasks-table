@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createFixtureVault } from './fixtureVault.mjs'
 import { launchObsidian } from './obsidian.mjs'
+import { installTasksPluginStub } from './tasksPluginStub.mjs'
 
 const vaultPath = await mkdtemp(path.join(tmpdir(), 'tasks-table-smoke-'))
 await createFixtureVault(vaultPath)
@@ -140,6 +141,70 @@ try {
     await row.getByRole('button', { name: 'Status: To do' }).waitFor()
   })
 
+  await step('adds the next occurrence of a recurring task with the Tasks plugin, and undoes it with Mod+Z', async () => {
+    const [today, tomorrow] = await page.evaluate(() => [
+      window.moment().format('YYYY-MM-DD'),
+      window.moment().add(1, 'day').format('YYYY-MM-DD'),
+    ])
+    const notePath = 'Personal/Home.md'
+    const setNote = (change) =>
+      page.evaluate(
+        async ([notePath, change]) => {
+          const file = window.app.vault.getAbstractFileByPath(notePath)
+          await window.app.vault.process(file, (data) => (change.append ? data + change.append : change.content))
+        },
+        [notePath, change],
+      )
+    const noteBefore = await read(notePath)
+    const taskLine = `- [ ] Feed the cat [repeat:: every day] [due:: ${today}]`
+    await installTasksPluginStub(vaultPath)
+    await page.evaluate(async () => {
+      await window.app.plugins.loadManifests()
+      await window.app.plugins.enablePlugin('obsidian-tasks-plugin')
+    })
+    try {
+      await setNote({ append: `${taskLine}\n` })
+      await page.getByRole('textbox', { name: 'Search tasks' }).fill('Feed the cat')
+      const rows = root.locator('tbody tr', { hasText: 'Feed the cat' })
+      await rows.getByRole('button', { name: 'Status: To do' }).click()
+      await page.getByRole('menuitemradio', { name: 'Done' }).click()
+      const dialog = page.getByRole('alertdialog', { name: 'Move to today’s daily note?' })
+      await dialog.getByRole('button', { name: 'Keep in note' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      // The next occurrence comes from the Tasks plugin, in the place it gives.
+      // The done task gets the table's own edit, as other tasks do.
+      const next = `- [ ] Feed the cat [repeat:: every day] [due:: ${tomorrow}]`
+      const done = `- [x] Feed the cat [repeat:: every day] [due:: ${today}] [completion:: ${today}]`
+      await waitFor(
+        async () => (await read(notePath))?.includes(`${next}\n${done}\n`),
+        'The next occurrence was not added before the done task.',
+      )
+      await rows.getByRole('button', { name: 'Status: To do' }).waitFor()
+      await rows.filter({ hasText: 'Tomorrow' }).waitFor()
+      // The status of the row with the grid's focused cell, while the grid has the focus.
+      const focusedStatus = () =>
+        page.evaluate(() => {
+          const cell = document.querySelector('.tasks-table-scope td[data-cell-focused]')
+          if (document.activeElement?.getAttribute('data-slot') !== 'data-grid-table' || !cell) return ''
+          return cell.closest('tr').querySelector('[aria-label^="Status: "]').getAttribute('aria-label')
+        })
+      // The next occurrence takes the done task's row, so the keyboard follows
+      // the done task to its new row.
+      await waitFor(async () => (await focusedStatus()) === 'Status: Done', 'The keyboard did not follow the done task.')
+      // Mod+Z takes the next occurrence away and puts the task back as it was.
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+KeyZ' : 'Control+KeyZ')
+      await waitFor(
+        async () => (await read(notePath)) === `${noteBefore}${taskLine}\n`,
+        'Mod+Z did not take the next occurrence away.',
+      )
+      await waitFor(async () => (await rows.count()) === 1, 'The table still shows the next occurrence.')
+      await waitFor(async () => (await focusedStatus()) === 'Status: To do', 'The keyboard did not follow the task back.')
+    } finally {
+      await setNote({ content: noteBefore })
+      await page.evaluate(() => window.app.plugins.disablePlugin('obsidian-tasks-plugin'))
+    }
+  })
+
   await step('adds and removes tags in the Tags cell', async () => {
     await page.getByRole('textbox', { name: 'Search tasks' }).fill('Book dentist')
     const row = root.locator('tbody tr', { hasText: 'Book dentist' })
@@ -194,7 +259,12 @@ try {
       async () => /^- \[ \] Book dentist #home #Quick-win \[due:: [\d-]+\]/u.test(await lineWith('Personal/Home.md', 'Book dentist')),
       'Mod+Enter did not add the typed tag.',
     )
-    assert.equal(await page.locator('[data-slot=combobox-content]').count(), 0, 'Mod+Enter did not close the tag editor.')
+    // The note can change before the editor's closing animation ends.
+    await waitFor(
+      async () => (await page.locator('[data-slot=combobox-content]').count()) === 0,
+      'Mod+Enter did not close the tag editor.',
+      1000,
+    )
     const focusedCell = () =>
       page.evaluate(() => {
         const cell = document.querySelector('.tasks-table-scope td[data-cell-focused]')

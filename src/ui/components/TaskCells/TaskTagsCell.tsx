@@ -19,6 +19,7 @@ import {
   ComboboxList,
   ComboboxValue,
 } from '@/components/ui/combobox'
+import { findFocusableGrid } from '@/lib/focusableGrid'
 import { tagOptionsQueryOptions } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { getTagColor, getTagEditorItems, toTagQuery } from '@/logic/tagLogic'
@@ -116,8 +117,7 @@ export const TaskTagsCell = ({ task }: { task: Task }) => {
 
   const closeEditor = (nextTags: string[]): void => {
     const changed = !hasSameTags(nextTags, task.tags)
-    const grid = triggerRef.current?.closest<HTMLElement>('[data-slot=data-grid-table]')
-    gridToFocus.current = changed && grid && grid.tabIndex >= 0 ? grid : null
+    gridToFocus.current = changed ? findFocusableGrid(triggerRef.current) : null
     if (changed) {
       void updateTask(task, { tags: nextTags })
     }

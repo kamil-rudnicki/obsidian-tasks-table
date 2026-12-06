@@ -20,6 +20,8 @@ describe('getDisplayTitle', () => {
     ['#only-tags', '#only-tags'],
     ['Keep C# and 100%', 'Keep C# and 100%'],
     ['Ford polisa 🛫  [start:: 2025-10-10]', 'Ford polisa'],
+    ['Water the plants 🔁 every week 🏁 delete', 'Water the plants 🔁 every week 🏁 delete'],
+    ['Water the plants 🔁 ⛔', 'Water the plants'],
     ['Read [source:: [[Meeting notes|Notes]]] [person name:: Ann]', 'Read'],
   ])('shows %s as %s', (description, title) => {
     expect(getDisplayTitle(description)).toBe(title)
