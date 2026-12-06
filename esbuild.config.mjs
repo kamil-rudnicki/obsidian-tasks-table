@@ -58,7 +58,6 @@ const context = await esbuild.context({
   format: 'cjs',
   target: 'es2022',
   jsx: 'automatic',
-  loader: { '.wasm': 'binary' },
   define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development') },
   logLevel: 'info',
   sourcemap: prod ? false : 'inline',

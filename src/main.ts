@@ -51,10 +51,15 @@ export default class TasksTablePlugin extends Plugin {
 
   onunload(): void {
     const services = this.services
-    // Pending view changes are saved before the database closes.
+    // Pending view changes go to the data store before it saves for the last time.
     void flushViewSaves().finally(() => services.stop())
     queryClient.clear()
     setPluginApi(null)
+  }
+
+  // Sync changed `data.json`.
+  async onExternalSettingsChange(): Promise<void> {
+    await this.services.reloadData()
   }
 
   // Shows the existing table instead of opening a second one.

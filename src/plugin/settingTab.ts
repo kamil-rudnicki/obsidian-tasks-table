@@ -24,7 +24,7 @@ import type { PluginServices } from './pluginServices'
 const isSettingName = (key: string): key is SettingName => (settingNames as string[]).includes(key)
 
 // Obsidian's declarative settings: Obsidian renders the rows and includes them
-// in settings search. The values live in the plugin's SQLite `settings` table.
+// in settings search. The values live in the plugin's `data.json`.
 export class TasksTableSettingTab extends PluginSettingTab {
   constructor(
     app: App,

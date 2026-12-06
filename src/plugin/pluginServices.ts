@@ -1,12 +1,14 @@
-import { FileSystemAdapter, MarkdownView, normalizePath, TFile, type App, type Plugin } from 'obsidian'
+import { FileSystemAdapter, MarkdownView, normalizePath, Notice, TFile, type App, type Plugin } from 'obsidian'
 import type { ApiChannel, ApiHandlers, ApiInput, ApiOutput, OpenTarget } from '@shared/apiContract'
 import { getToday, toLocalDateTime } from '@shared/dateLogic'
 import type { Settings, SettingsPatch } from '@shared/settingsTypes'
 import type { AppEvent } from '@shared/syncTypes'
 import { UserError } from '@shared/userError'
-import { AppDatabase, type DatabaseStorage } from '../database/appDatabase'
-import { createSettingsRepository, type SettingsRepository } from '../database/settingsRepository'
-import { createViewsRepository, type ViewsRepository } from '../database/viewsRepository'
+import { DataStore, type DataStorage } from '../storage/dataStore'
+import { legacyDatabaseFileName } from '../storage/legacyDatabase'
+import { loadStoredData, type LegacyFile } from '../storage/loadStoredData'
+import { createSettingsRepository, type SettingsRepository } from '../storage/settingsRepository'
+import { createViewsRepository, type ViewsRepository } from '../storage/viewsRepository'
 import { parseTasksPluginDefaults } from '../vault/dailyNotes'
 import { DailyNoteDates } from '../vault/dailyNoteDates'
 import { TaskIndex } from '../vault/taskIndex'
@@ -19,16 +21,14 @@ import { getTasksPluginToggle, tasksPluginId } from './tasksPlugin'
 
 export type AppEventListener = (event: AppEvent) => void
 
-const databaseFileName = 'tasks-table.sqlite'
-
 type Started = {
-  database: AppDatabase
+  store: DataStore
   settings: SettingsRepository
   views: ViewsRepository
   writer: TaskWriter
 }
 
-// Owns the plugin's data: the SQLite database with settings and views, the
+// Owns the plugin's data: the settings and views in `data.json`, the
 // in-memory task index, and the indexer that keeps it equal to the vault.
 // The React UI reaches all of it through `invoke`.
 export class PluginServices {
@@ -66,9 +66,16 @@ export class PluginServices {
 
   async start(): Promise<void> {
     try {
-      const database = await AppDatabase.open(this.getDatabaseStorage())
-      const settings = createSettingsRepository(database)
-      const views = createViewsRepository(database)
+      const storage = this.createDataStorage()
+      const { data, legacyFile } = await loadStoredData(storage, this.createLegacyFile())
+      if (legacyFile === 'kept') {
+        new Notice(
+          `Tasks Table could not move all saved views and settings from ${legacyDatabaseFileName}. The file stays in the plugin folder.`,
+        )
+      }
+      const store = new DataStore(data, storage)
+      const settings = createSettingsRepository(store)
+      const views = createViewsRepository(store)
       const writer = createTaskWriter({
         app: this.plugin.app,
         index: this.index,
@@ -79,11 +86,11 @@ export class PluginServices {
       })
 
       views.seedDefaultViews()
-      this.current = { database, settings, views, writer }
+      this.current = { store, settings, views, writer }
       await this.adoptTasksPluginDefaults(this.current)
       this.resolveStarted(this.current)
     } catch (error) {
-      console.error('Tasks table: could not open the database', error)
+      console.error('Tasks table: could not load the settings and views', error)
       this.rejectStarted(error)
       return
     }
@@ -97,11 +104,19 @@ export class PluginServices {
       window.clearTimeout(this.tasksChangedTimer)
     }
     this.listeners.clear()
-    await this.current?.database.close()
+    await this.current?.store.flush()
     this.current = null
   }
 
-  // Null until the database is open.
+  // After sync changed `data.json`.
+  async reloadData(): Promise<void> {
+    if (await this.current?.store.reload()) {
+      this.emit({ type: 'settings-changed' })
+      this.emit({ type: 'views-changed' })
+    }
+  }
+
+  // Null until the settings are loaded.
   getSettings(): Settings | null {
     return this.current?.settings.getSettings() ?? null
   }
@@ -121,7 +136,7 @@ export class PluginServices {
     channel: Channel,
     input: ApiInput<Channel>,
   ): Promise<ApiOutput<Channel>> {
-    // The sync status is known before the database opens.
+    // The sync status is known before the settings and views load.
     if (channel === 'vault:status') {
       return this.indexer.getStatus()
     }
@@ -246,15 +261,29 @@ export class PluginServices {
     }
   }
 
-  private getDatabaseStorage(): DatabaseStorage {
+  // The plugin's `data.json`, which syncs with the vault like the settings of
+  // other plugins.
+  private createDataStorage(): DataStorage {
+    return {
+      load: async () => {
+        const data: unknown = await this.plugin.loadData()
+        // Obsidian gives null when there is no file, and undefined when it cannot read it.
+        if (data === undefined) {
+          throw new Error('Tasks table: data.json cannot be read.')
+        }
+        return data
+      },
+      save: (data) => this.plugin.saveData(data),
+    }
+  }
+
+  private createLegacyFile(): LegacyFile {
     const { adapter } = this.plugin.app.vault
-    const path = normalizePath(`${this.plugin.manifest.dir ?? ''}/${databaseFileName}`)
+    const path = normalizePath(`${this.plugin.manifest.dir ?? ''}/${legacyDatabaseFileName}`)
 
     return {
       read: async () => ((await adapter.exists(path)) ? new Uint8Array(await adapter.readBinary(path)) : null),
-      write: async (bytes) => {
-        await adapter.writeBinary(path, bytes.slice().buffer)
-      },
+      remove: () => adapter.remove(path),
     }
   }
 

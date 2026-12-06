@@ -106,7 +106,7 @@ export const TasksPage = () => {
   if (settingsQuery.isError || viewsQuery.isError) {
     return (
       <div role='alert' className='flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground'>
-        The tasks table could not load its database. Reload Obsidian and try again.
+        The tasks table could not load its saved views and settings. Reload Obsidian and try again.
       </div>
     )
   }

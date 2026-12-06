@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createFixtureVault } from './fixtureVault.mjs'
+import { writeLegacyDatabase } from './legacyDatabase.mjs'
 import { launchObsidian } from './obsidian.mjs'
 import { installTasksPluginStub } from './tasksPluginStub.mjs'
 
@@ -28,6 +29,8 @@ page.on('console', (message) => {
   }
 })
 
+const dataPath = path.join(vaultPath, '.obsidian/plugins/tasks-table/data.json')
+const legacyDatabasePath = path.join(vaultPath, '.obsidian/plugins/tasks-table/tasks-table.sqlite')
 const read = (notePath) => readFile(path.join(vaultPath, notePath), 'utf8').catch(() => null)
 const lineWith = async (notePath, text) => (await read(notePath))?.split('\n').find((line) => line.includes(text))
 const root = page.locator('.tasks-table-mount')
@@ -1089,7 +1092,7 @@ try {
     await root.locator('thead').getByRole('button', { name: /Status/u }).click()
     await page.getByRole('menuitem', { name: 'Move to right' }).click()
     await page.keyboard.press('Escape')
-    // No save step: after a reload the view comes back from the database as it was left.
+    // No save step: after a reload the view comes back from data.json as it was left.
     await page.waitForTimeout(1500)
     await page.evaluate(async () => {
       await window.app.plugins.disablePlugin('tasks-table')
@@ -1122,7 +1125,72 @@ try {
       await window.app.plugins.enablePlugin('tasks-table')
     })
     await root.getByRole('button', { name: /^Smoke view/u }).waitFor({ timeout: 10000 })
-    assert.ok(existsSync(path.join(vaultPath, '.obsidian/plugins/tasks-table/tasks-table.sqlite')))
+    const saved = JSON.parse(await readFile(dataPath, 'utf8'))
+    assert.ok(saved.views.some((view) => view.name === 'Smoke view'))
+    assert.equal(existsSync(legacyDatabasePath), false)
+  })
+
+  // The plugin saves its last changes after it unloads, so the files wait for that.
+  const disablePlugin = async () => {
+    await page.evaluate(() => window.app.plugins.disablePlugin('tasks-table'))
+    await page.waitForTimeout(800)
+  }
+
+  await step('moves the saved views and settings of Tasks Table 0.5.0 to data.json', async () => {
+    await disablePlugin()
+    const before = await readFile(dataPath, 'utf8')
+    const { settings, views } = JSON.parse(before)
+    const moved = {
+      ...views[0],
+      id: 'moved-view',
+      name: 'Moved view',
+      position: views.length,
+      config: { ...views[0].config, sorting: [{ id: 'dueDate', desc: true }] },
+    }
+    // As 0.5.0 left it: no data.json, and the data in its SQLite file.
+    await writeLegacyDatabase(legacyDatabasePath, {
+      settings: { ...settings, newTaskHeading: 'Moved heading' },
+      views: [...views, moved],
+    })
+    await rm(dataPath)
+    try {
+      await page.evaluate(() => window.app.plugins.enablePlugin('tasks-table'))
+      await waitFor(() => existsSync(dataPath) && !existsSync(legacyDatabasePath), 'The data did not move to data.json')
+      const saved = JSON.parse(await readFile(dataPath, 'utf8'))
+      assert.deepEqual(saved, {
+        version: 1,
+        settings: { ...settings, newTaskHeading: 'Moved heading' },
+        views: [...views, moved],
+      })
+      const heading = await page.evaluate(
+        () => window.app.plugins.plugins['tasks-table'].services.getSettings().newTaskHeading,
+      )
+      assert.equal(heading, 'Moved heading')
+      await root.getByRole('button', { name: /^Smoke view/u }).click()
+      await page.getByRole('menuitemradio', { name: 'Moved view' }).click()
+      await root.getByRole('button', { name: /^Moved view/u }).waitFor()
+    } finally {
+      await disablePlugin()
+      await writeFile(dataPath, before)
+      await rm(legacyDatabasePath, { force: true })
+      await page.evaluate(() => window.app.plugins.enablePlugin('tasks-table'))
+    }
+    // The selected view is gone, so the table shows the first view.
+    await root.getByRole('button', { name: /^Open/u }).waitFor({ timeout: 10000 })
+  })
+
+  await step('shows the views that sync changes in data.json', async () => {
+    const before = await readFile(dataPath, 'utf8')
+    const data = JSON.parse(before)
+    const synced = { ...data.views[0], id: 'synced-view', name: 'Synced view', position: data.views.length }
+    await root.getByRole('button', { name: /^Open/u }).click()
+    const item = page.getByRole('menuitemradio', { name: 'Synced view' })
+    // Like sync from another device: the file changes while the plugin runs.
+    await writeFile(dataPath, JSON.stringify({ ...data, views: [...data.views, synced] }, undefined, 2))
+    await item.waitFor({ timeout: 10000 })
+    await writeFile(dataPath, before)
+    await item.waitFor({ state: 'detached', timeout: 10000 })
+    await page.keyboard.press('Escape')
   })
 
   await step('shows the settings tab', async () => {

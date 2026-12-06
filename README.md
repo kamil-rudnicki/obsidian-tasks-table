@@ -45,10 +45,11 @@ Open the table with the ribbon icon or the **Tasks Table: Open table** command. 
 
 ## Data
 
-- Settings and views are stored in an SQLite database, `tasks-table.sqlite`, in the plugin folder (`<vault>/.obsidian/plugins/tasks-table/`). It has a `settings` table with one `name`/`value` row per setting and a `views` table. It syncs with the rest of the vault's configuration.
+- Settings and views are stored in `data.json` in the plugin folder (`<vault>/.obsidian/plugins/tasks-table/`), like the settings of other plugins. It holds the settings you changed and your views with their filters, sorting and columns. It syncs with the rest of the vault's configuration, and when sync changes it, the table shows the new views and settings.
+- Version 0.5.0 and older stored them in an SQLite database, `tasks-table.sqlite`. On the first start of a newer version, they move to `data.json`. The plugin removes the old file only when `data.json` reads back the same data; if some data cannot be moved, the old file stays and the plugin tells you.
 - Tasks are not stored. The plugin builds an in-memory index from the notes when Obsidian starts and keeps it current from Obsidian's file events. When the date changes, also while the computer sleeps, the table shows the new day's tasks within 30 seconds, or as soon as you come back to Obsidian. Like the Tasks plugin, it uses Obsidian's metadata cache to skip notes without tasks. On a vault with 3,000 notes and 15,000 tasks, indexing takes about 0.4 seconds.
 - The plugin works offline. It makes no network requests and sends no data anywhere. Only when you choose **Run ChatGPT Desktop** or **Run Claude Desktop**, it gives the task's line and the note's path to that desktop app, which puts them in a new chat's message.
-- `main.js` contains sql.js's WebAssembly binary (SQLite), stored as base64 and decoded when the plugin loads. The sql.js loader also has code that downloads the `.wasm` file with `fetch` or `XMLHttpRequest`; the plugin never runs it, as it gives sql.js the bundled binary. Other `fetch` names in `main.js` are TanStack Query methods, not network requests.
+- The `fetch` names in `main.js` are TanStack Query methods, not network requests. `atob` and `btoa` come from zod (its base64 and JWT checks, which the plugin does not use) and React DOM (names for view transitions).
 - The plugin reads every Markdown file that has tasks, to index them, and writes to the system clipboard only when you copy table cells or cut a task.
 
 Requires Obsidian 1.13 or later, on desktop and mobile.
@@ -73,7 +74,7 @@ To try the plugin in a vault, copy or link `main.js`, `manifest.json` and `style
 
 - `src/main.ts`: plugin lifecycle, commands and the view.
 - `src/plugin/`: the composition root (`PluginServices`), the API the UI calls, the item view, the settings tab (Obsidian's declarative settings) and the link to the Tasks plugin's API.
-- `src/database/`: sql.js (SQLite compiled to WebAssembly, bundled into `main.js`), migrations, and the settings and views repositories.
+- `src/storage/`: the settings and views in `data.json` and their repositories, and a small SQLite file reader that moves the data of version 0.5.0 and older to `data.json`.
 - `scripts/reactDomScripts.mjs`: removes React DOM's script loading (`ReactDOM.preinit()` and hoisted `<script>` elements, which the plugin does not use) from the bundle, so `main.js` has no code that adds scripts to the page.
 - `src/vault/`: task line syntax (`taskLineSyntax.ts`) and editing (`taskLine.ts`), the in-memory task index with its filters and sorting, the vault indexer and the writer that edits notes with `Vault.process`.
 - `src/ui/`: the React UI with shadcn/ui (Base UI) and ReUI's data grid and filters, TanStack Table, Query and Store.
